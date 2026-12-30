@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pixel Memory 🧠: a Hopfield network</title>
+<style>
+  :root { --bg:#fbf9f5; --ink:#2a2438; --muted:#7d7588; --line:#e8e1d6; --card:#fff; --on:#4c1d95; --off:#f3efe7; --good:#10b981; --bad:#ef4444; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  .wrap { max-width:1040px; margin:0 auto; padding:24px 18px; }
+  h1 { margin:0; font-size:28px; }
+  .sub { color:var(--muted); margin:4px 0 20px; max-width:760px; }
+  .main { display:grid; grid-template-columns:auto 1fr; gap:22px; align-items:start; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:18px; padding:18px; }
+  .card h3 { margin:0 0 10px; font-size:13px; color:var(--muted); letter-spacing:.04em; }
+  #grid { display:grid; grid-template-columns:repeat(10, 34px); gap:3px; touch-action:none; user-select:none; }
+  .px { width:34px; height:34px; border-radius:6px; background:var(--off); cursor:crosshair; transition:background .12s, transform .12s; }
+  .px.on { background:var(--on); }
+  .px.flip { transform:scale(1.25); box-shadow:0 0 0 3px #f59e0b; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:12px; }
+  button { font:inherit; border:1px solid var(--line); background:#fff; border-radius:999px; padding:7px 14px; cursor:pointer; color:var(--ink); }
+  button:hover { background:#f6f2ea; }
+  button.primary { background:var(--on); color:#fff; border-color:var(--on); font-weight:600; }
+  button.primary:hover { background:#3b1577; }
+  button.on { box-shadow:0 0 0 2px var(--ink) inset; }
+  button:disabled { opacity:.45; cursor:default; }
+  .status { margin-top:12px; min-height:46px; font-size:14px; }
+  .status b.good { color:var(--good); } .status b.bad { color:var(--bad); }
+  .meters { display:flex; gap:18px; margin-top:8px; font-size:13px; color:var(--muted); }
+  .meters b { color:var(--ink); font-size:16px; }
+  .side { display:flex; flex-direction:column; gap:16px; }
+  .gallery { display:flex; flex-wrap:wrap; gap:10px; min-height:62px; }
+  .mem { position:relative; padding:4px; border:2px solid transparent; border-radius:10px; cursor:pointer; background:#faf7f1; }
+  .mem:hover { border-color:var(--line); }
+  .mem.match { border-color:var(--good); }
+  .mem.blend { border-color:#f59e0b; }
+  .mem canvas { display:block; border-radius:5px; }
+  .mem .x { position:absolute; top:-8px; right:-8px; width:20px; height:20px; padding:0; border-radius:50%; font-size:12px; line-height:18px; }
+  .mem small { display:block; text-align:center; font-size:11px; color:var(--muted); }
+  .hint { color:var(--muted); font-size:13px; margin:8px 0 0; }
+  .seg { display:inline-flex; border:1px solid var(--line); border-radius:999px; overflow:hidden; }
+  .seg button { border:0; border-radius:0; }
+  .seg button.on { background:var(--ink); color:#fff; box-shadow:none; }
+  .cap { height:10px; border-radius:6px; background:#efe9df; overflow:hidden; margin-top:6px; }
+  .cap div { height:100%; background:linear-gradient(90deg, var(--good), #f59e0b 70%, var(--bad)); transition:width .3s; }
+  @media (max-width:820px) { .main { grid-template-columns:minmax(0, 1fr); } #grid { grid-template-columns:repeat(10, minmax(0, 1fr)); } .px { width:auto; height:auto; aspect-ratio:1; } .meters { flex-wrap:wrap; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Pixel Memory 🧠</h1>
+  <div class="sub">A <b>Hopfield network</b>: 100 neurons, one per pixel, all wired to each other. Store a few pictures, damage one, then press <b>Recall</b> and watch each pixel flip to agree with its neighbours until the memory comes back. Store too many, or too similar, and memories start to blend.</div>
+
+  <div class="main">
+    <div class="card">
+      <h3>1 · DRAW (click & drag) OR PICK A LETTER</h3>
+      <div id="grid"></div>
+      <div class="row" id="letters"></div>
+      <div class="row">
+        <button class="primary" id="store">💾 Store this picture</button>
+        <button id="clear">🧹 Clear</button>
+      </div>
+      <h3 style="margin-top:18px">2 · DAMAGE IT, THEN LET THE NETWORK REMEMBER</h3>
+      <div class="row" style="margin-top:0">
+        <button id="damage">🌪️ Damage 20%</button>
+        <button class="primary" id="recall">🧠 Recall</button>
+        <button id="instant">⏩ Instant</button>
+      </div>
+      <div class="status" id="status">Store 2–4 pictures, then damage one and press Recall.</div>
+      <div class="meters">
+        <div>energy <b id="energy">0</b></div>
+        <div>pixels flipped <b id="flips">0</b></div>
+        <div>closest memory <b id="closest">–</b></div>
+      </div>
+    </div>
+
+    <div class="side">
+      <div class="card">
+        <h3>STORED MEMORIES <span id="count"></span></h3>
+        <div class="gallery" id="gallery"></div>
+        <div class="cap"><div id="capbar" style="width:0"></div></div>
+        <p class="hint" id="caphint">Click a memory to load it into the grid.</p>
+      </div>
+      <div class="card">
+        <h3>LEARNING RULE</h3>
+        <div class="seg"><button id="hebb" class="on">Hebb (classic)</button><button id="proj">Projection</button></div>
+        <p class="hint" id="rulehint"></p>
+      </div>
+      <div class="card">
+        <h3>TRY THIS</h3>
+        <p class="hint" style="margin:0">Store <b>H T L X O</b>, damage O: it comes back ✓. Now also store <b>C</b> (90% the same as O) and try again with Hebb: O and C blend into a ghost that is neither. Switch to <b>Projection</b> and both come back.</p>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const S = 10, N = S * S;
+const LETTERS = {
+  H: ["#........#","#........#","#........#","#........#","##########","##########","#........#","#........#","#........#","#........#"],
+  T: ["##########","##########","....##....","....##....","....##....","....##....","....##....","....##....","....##....","....##...."],
+  L: ["##........","##........","##........","##........","##........","##........","##........","##........","##########","##########"],
+  X: ["#........#",".#......#.","..#....#..","...#..#...","....##....","....##....","...#..#...","..#....#..",".#......#.","#........#"],
+  O: ["..######..",".#......#.","#........#","#........#","#........#","#........#","#........#","#........#",".#......#.","..######.."],
+  C: ["..#######.",".#........","#.........","#.........","#.........","#.........","#.........","#.........",".#........","..#######."],
+  E: ["##########","##........","##........","##........","########..","########..","##........","##........","##........","##########"],
+  "♥": ["..##..##..",".########.","##########","##########","##########",".########.","..######..","...####...","....##....",".........."],
+};
+const letter = ch => LETTERS[ch].join("").split("").map(c => (c === "#" ? 1 : -1));
+
+let state = new Array(N).fill(-1), memories = [], rule = "hebb", W = null, running = null;
+
+// ---------- the network (same maths as hopfield.py) ----------
+function trainHebb(P) {
+  const W = Array.from({ length: N }, () => new Float64Array(N));
+  for (const p of P) for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) if (i !== j) W[i][j] += p[i] * p[j] / N;
+  return W;
+}
+function invert(A) {                         // Gauss–Jordan with partial pivoting (k × k, small)
+  const k = A.length, M = A.map((r, i) => [...r, ...Array.from({ length: k }, (_, j) => (i === j ? 1 : 0))]);
+  for (let c = 0; c < k; c++) {
+    let p = c; for (let r = c + 1; r < k; r++) if (Math.abs(M[r][c]) > Math.abs(M[p][c])) p = r;
+    [M[c], M[p]] = [M[p], M[c]];
+    const d = M[c][c]; if (Math.abs(d) < 1e-12) return null;        // two identical memories
+    for (let j = 0; j < 2 * k; j++) M[c][j] /= d;
+    for (let r = 0; r < k; r++) if (r !== c) { const f = M[r][c]; for (let j = 0; j < 2 * k; j++) M[r][j] -= f * M[c][j]; }
+  }
+  return M.map(r => r.slice(k));
+}
+function trainProjection(P) {                // W = X (XᵀX)⁻¹ Xᵀ, zero diagonal
+  const k = P.length, G = P.map(a => P.map(b => a.reduce((s, v, i) => s + v * b[i], 0)));
+  const Gi = invert(G); if (!Gi) return trainHebb(P);
+  const C = P.map((_, a) => P[0].map((_, i) => P.reduce((s, q, b) => s + Gi[a][b] * q[i], 0)));   // (XᵀX)⁻¹ Xᵀ
+  const W = Array.from({ length: N }, () => new Float64Array(N));
+  for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) if (i !== j) { let s = 0; for (let a = 0; a < k; a++) s += P[a][i] * C[a][j]; W[i][j] = s; }
+  return W;
+}
+function retrain() { W = memories.length ? (rule === "hebb" ? trainHebb : trainProjection)(memories) : null; }
+const energy = s => { if (!W) return 0; let e = 0; for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) e -= 0.5 * W[i][j] * s[i] * s[j]; return e; };
+const overlap = (a, b) => a.reduce((t, v, i) => t + v * b[i], 0) / N;
+function shuffle(a) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
+
+/** One asynchronous sweep in random order. Yields every flipped pixel so we can animate it. */
+function* recallSteps() {
+  for (let sweep = 0; sweep < 50; sweep++) {
+    let changed = 0;
+    for (const i of shuffle([...Array(N).keys()])) {
+      let h = 0; for (let j = 0; j < N; j++) h += W[i][j] * state[j];
+      const v = h >= 0 ? 1 : -1;
+      if (v !== state[i]) { state[i] = v; changed++; yield i; }
+    }
+    if (!changed) return;
+  }
+}
+
+// ---------- UI ----------
+const grid = document.getElementById("grid");
+const cells = Array.from({ length: N }, (_, i) => { const d = document.createElement("div"); d.className = "px"; d.dataset.i = i; grid.appendChild(d); return d; });
+let painting = null;
+grid.addEventListener("pointerdown", e => { const c = e.target.closest(".px"); if (!c || running) return; painting = state[c.dataset.i] === 1 ? -1 : 1; paint(c); grid.setPointerCapture(e.pointerId); });
+grid.addEventListener("pointermove", e => { if (painting === null) return; const c = document.elementFromPoint(e.clientX, e.clientY)?.closest?.(".px"); if (c) paint(c); });
+addEventListener("pointerup", () => { if (painting !== null) { painting = null; update(); } });
+function paint(c) { state[c.dataset.i] = painting; c.classList.toggle("on", painting === 1); }
+
+for (const ch of Object.keys(LETTERS)) {
+  const b = document.createElement("button"); b.textContent = ch; b.title = `Load ${ch}`;
+  b.onclick = () => { if (!running) { state = letter(ch); update(); setStatus(`Loaded <b>${ch}</b>. Press 💾 Store to memorise it.`); } };
+  document.getElementById("letters").appendChild(b);
+}
+
+function draw() { cells.forEach((c, i) => c.classList.toggle("on", state[i] === 1)); }
+function setStatus(h) { document.getElementById("status").innerHTML = h; }
+function thumb(p) {
+  const cv = document.createElement("canvas"); cv.width = cv.height = 50; const g = cv.getContext("2d");
+  p.forEach((v, i) => { g.fillStyle = v === 1 ? "#4c1d95" : "#f3efe7"; g.fillRect((i % S) * 5, Math.floor(i / S) * 5, 5, 5); });
+  return cv;
+}
+function closest() {
+  if (!memories.length) return null;
+  const o = memories.map(m => overlap(state, m)); const best = o.indexOf(Math.max(...o));
+  return { index: best, overlap: o[best], all: o };
+}
+function update() {
+  draw();
+  document.getElementById("energy").textContent = energy(state).toFixed(1);
+  const c = closest();
+  document.getElementById("closest").textContent = c ? `#${c.index + 1} · ${Math.round(((c.overlap + 1) / 2) * 100)}% same` : "–";
+  [...document.querySelectorAll(".mem")].forEach((el, i) => {
+    el.classList.toggle("match", Boolean(c) && c.all[i] === 1);
+    el.classList.toggle("blend", Boolean(c) && c.index === i && c.all[i] < 1 && c.all[i] > 0.6);
+  });
+}
+function renderGallery() {
+  const g = document.getElementById("gallery"); g.innerHTML = "";
+  memories.forEach((m, i) => {
+    const d = document.createElement("div"); d.className = "mem"; d.title = "Load into the grid";
+    d.appendChild(thumb(m)); const s = document.createElement("small"); s.textContent = `#${i + 1}`; d.appendChild(s);
+    const x = document.createElement("button"); x.className = "x"; x.textContent = "×"; x.title = "Forget";
+    x.onclick = e => { e.stopPropagation(); memories.splice(i, 1); retrain(); renderGallery(); update(); };
+    d.appendChild(x); d.onclick = () => { if (!running) { state = [...m]; update(); } };
+    g.appendChild(d);
+  });
+  if (!memories.length) g.innerHTML = '<p class="hint" style="margin:0">Nothing stored yet.</p>';
+  const k = memories.length, cap = rule === "hebb" ? 14 : 100;
+  document.getElementById("count").textContent = `(${k})`;
+  document.getElementById("capbar").style.width = `${Math.min(100, (100 * k) / (rule === "hebb" ? 14 : 30))}%`;
+  document.getElementById("caphint").textContent = rule === "hebb"
+    ? `Hebb rule: about 0.138 × 100 ≈ 14 random pictures fit, and far fewer if they look alike. ${k >= 10 ? "⚠️ Getting full!" : ""}`
+    : `Projection rule: up to ~25 random pictures in my tests, and similar pictures stay separate.`;
+  document.getElementById("rulehint").innerHTML = rule === "hebb"
+    ? "Neurons that are on together get wired together. Simple and local, but similar memories interfere."
+    : "Removes the overlap between memories before wiring them in. Keeps O and C apart, but needs a matrix inverse over <i>all</i> memories each time one is added.";
+}
+
+document.getElementById("store").onclick = () => {
+  if (running) return;
+  if (memories.some(m => overlap(m, state) === 1)) return setStatus("That picture is already stored.");
+  if (memories.length >= 30) return setStatus("30 memories is the limit for this demo.");
+  memories.push([...state]); retrain(); renderGallery(); update();
+  setStatus(`Stored memory <b>#${memories.length}</b>. Store more, or damage it and press Recall.`);
+};
+document.getElementById("clear").onclick = () => { if (!running) { state = new Array(N).fill(-1); update(); } };
+document.getElementById("damage").onclick = () => {
+  if (running) return;
+  shuffle([...Array(N).keys()]).slice(0, 20).forEach(i => (state[i] *= -1));
+  update(); setStatus("🌪️ Flipped 20 random pixels. Press <b>Recall</b>.");
+};
+function finish(flips) {
+  running = null; update();
+  const c = closest();
+  if (!c) return setStatus("Store at least one picture first.");
+  if (c.all[c.index] === 1) setStatus(`<b class="good">✓ Remembered memory #${c.index + 1} perfectly</b> after ${flips} pixel flips. Energy can't go any lower.`);
+  else if (c.all.some(v => v === -1)) setStatus(`<b class="bad">Landed on the exact negative of #${c.all.indexOf(-1) + 1}.</b> Hopfield nets always store a picture's inverse too.`);
+  else setStatus(`<b class="bad">✗ Stuck on a "ghost" memory</b>, ${Math.round(((c.overlap + 1) / 2) * 100)}% like #${c.index + 1}. Too many or too similar memories are blending together.`);
+}
+function go(animated) {
+  if (running) return;
+  if (!W) return setStatus("Store at least one picture first.");
+  const steps = recallSteps(); let flips = 0;
+  document.getElementById("flips").textContent = 0;
+  if (!animated) { for (const _ of steps) flips++; document.getElementById("flips").textContent = flips; return finish(flips); }
+  setStatus("🧠 Recalling… each orange pixel is one neuron changing its mind.");
+  running = setInterval(() => {
+    const n = steps.next();
+    cells.forEach(c => c.classList.remove("flip"));
+    if (n.done) { clearInterval(running); return finish(flips); }
+    flips++; cells[n.value].classList.add("flip");
+    document.getElementById("flips").textContent = flips; update();
+  }, 70);
+}
+document.getElementById("recall").onclick = () => go(true);
+document.getElementById("instant").onclick = () => go(false);
+document.getElementById("hebb").onclick = () => setRule("hebb");
+document.getElementById("proj").onclick = () => setRule("projection");
+function setRule(r) { if (running) return; rule = r; document.getElementById("hebb").classList.toggle("on", r === "hebb"); document.getElementById("proj").classList.toggle("on", r !== "hebb"); retrain(); renderGallery(); update(); }
+
+// expose for tests / curious people in the console
+Object.assign(window, { trainHebb, trainProjection, energy, overlap, letter, memories, getState: () => state, setState: s => { state = [...s]; update(); },
+  storeLetters: chs => { memories.length = 0; for (const c of chs) memories.push(letter(c)); retrain(); renderGallery(); update(); },
+  getW: () => W });
+renderGallery(); update();
+</script>
+</body>
+</html>
